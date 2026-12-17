@@ -1,172 +1,44 @@
+"""GreenMile Ridge SoH model (report Section 3.9, Eq. 3.6 and 3.8).
+
+The model is fully defined by model/greenmile_ridge_soh.json, exported by
+greenmile_export_ridge.py. Inference is five multiplications, so no
+scikit-learn, NumPy or PyTorch is needed at run time. predict() matches the
+reference predict_soh() in the export script.
+"""
 from __future__ import annotations
 
 import json
-import pickle
+import os
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-import pandas as pd
-import torch
-import torch.nn as nn
-
-
 ROOT_DIR = Path(__file__).resolve().parent.parent
-MODEL_DIR = ROOT_DIR / "model"
-
-CHECKPOINT_PATH = MODEL_DIR / "greenmile_lstm.pth"
-SCALER_PATH = MODEL_DIR / "greenmile_scaler.pkl"
-CONFIG_PATH = MODEL_DIR / "greenmile_model_config.json"
-FEATURE_ORDER_PATH = MODEL_DIR / "greenmile_feature_order.json"
-
-
-class GreenMileLSTM(nn.Module):
-    def __init__(
-        self,
-        input_size: int,
-        hidden_size: int,
-        num_layers: int,
-        dropout: float,
-    ):
-        super().__init__()
-
-        self.lstm = nn.LSTM(
-            input_size=input_size,
-            hidden_size=hidden_size,
-            num_layers=num_layers,
-            batch_first=True,
-        )
-
-        self.dropout = nn.Dropout(dropout)
-        self.fc = nn.Linear(hidden_size, 1)
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        out, _ = self.lstm(x)
-        last_hidden = out[:, -1, :]
-        last_hidden = self.dropout(last_hidden)
-        return self.fc(last_hidden).squeeze(-1)
+MODEL_PATH = Path(os.environ.get("GREENMILE_MODEL_PATH", ROOT_DIR / "model" / "greenmile_ridge_soh.json"))
 
 
 class GreenMilePredictor:
-    def __init__(self) -> None:
-        self.device = torch.device("cpu")
-
-        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+    def __init__(self, path: Path = MODEL_PATH) -> None:
+        with open(path, "r", encoding="utf-8") as f:
             self.config: dict[str, Any] = json.load(f)
+        self.feature_order: list[str] = self.config["features"]
+        n = len(self.feature_order)
+        for key in ("scaler_mean", "scaler_scale", "coef"):
+            if len(self.config[key]) != n:
+                raise RuntimeError(f"{key} length does not match the feature count.")
+        if any(s <= 0 for s in self.config["scaler_scale"]):
+            raise RuntimeError("Scaler scale values must be positive.")
+        self.cycles_required = int(self.config.get("cycles_required", 1))
 
-        with open(FEATURE_ORDER_PATH, "r", encoding="utf-8") as f:
-            self.feature_order: list[str] = json.load(f)
-
-        with open(SCALER_PATH, "rb") as f:
-            self.scaler = pickle.load(f)
-
-        try:
-            checkpoint = torch.load(
-                CHECKPOINT_PATH,
-                map_location=self.device,
-                weights_only=True,
-            )
-        except TypeError:
-            # Compatibility with older PyTorch versions.
-            checkpoint = torch.load(
-                CHECKPOINT_PATH,
-                map_location=self.device,
-            )
-
-        self.sequence_length = int(
-            checkpoint.get(
-                "sequence_length",
-                self.config["sequence_length"],
-            )
-        )
-
-        self.model = GreenMileLSTM(
-            input_size=int(
-                checkpoint.get(
-                    "input_size",
-                    self.config["input_size"],
-                )
-            ),
-            hidden_size=int(
-                checkpoint.get(
-                    "hidden_size",
-                    self.config["hidden_size"],
-                )
-            ),
-            num_layers=int(
-                checkpoint.get(
-                    "num_layers",
-                    self.config["num_layers"],
-                )
-            ),
-            dropout=float(
-                checkpoint.get(
-                    "dropout",
-                    self.config["dropout"],
-                )
-            ),
-        )
-
-        state_dict = checkpoint.get(
-            "model_state_dict",
-            checkpoint,
-        )
-
-        self.model.load_state_dict(state_dict)
-        self.model.to(self.device)
-        self.model.eval()
-
-        if len(self.feature_order) != int(self.config["input_size"]):
-            raise RuntimeError(
-                "Feature-order length does not match model input size."
-            )
-
-        scaler_features = getattr(
-            self.scaler,
-            "n_features_in_",
-            None,
-        )
-        if scaler_features is not None and int(scaler_features) != len(
-            self.feature_order
-        ):
-            raise RuntimeError(
-                "Scaler feature count does not match model feature count."
-            )
-
-    def predict(self, records: list[dict[str, float]]) -> float:
-        if len(records) != self.sequence_length:
-            raise ValueError(
-                f"Expected exactly {self.sequence_length} cycle records, "
-                f"but received {len(records)}."
-            )
-
-        # DataFrame preserves the exact training feature order.
-        frame = pd.DataFrame(
-            records,
-            columns=self.feature_order,
-        )
-
-        if frame.isnull().any().any():
-            raise ValueError("Input contains a missing feature value.")
-
-        values = frame.to_numpy(dtype=np.float64)
-
-        if not np.isfinite(values).all():
-            raise ValueError("All feature values must be finite numbers.")
-
-        scaled = self.scaler.transform(frame)
-        sequence = np.asarray(
-            scaled,
-            dtype=np.float32,
-        )[None, :, :]
-
-        tensor = torch.tensor(
-            sequence,
-            dtype=torch.float32,
-            device=self.device,
-        )
-
-        with torch.no_grad():
-            prediction = self.model(tensor).item()
-
-        return float(prediction)
+    def predict(self, features: dict[str, float]) -> dict[str, Any]:
+        """Standardise (Eq. 3.6), weighted sum plus intercept, clip to [0, 1] (Eq. 3.8)."""
+        c = self.config
+        total = float(c["intercept"])
+        for j, name in enumerate(self.feature_order):
+            z = (float(features[name]) - c["scaler_mean"][j]) / c["scaler_scale"][j]
+            total += c["coef"][j] * z
+        soh = min(max(total, 0.0), 1.0)
+        out_of_range = [
+            name for name in self.feature_order
+            if not (c["training_feature_range"][name][0] <= float(features[name]) <= c["training_feature_range"][name][1])
+        ]
+        return {"soh": soh, "out_of_training_range": out_of_range}

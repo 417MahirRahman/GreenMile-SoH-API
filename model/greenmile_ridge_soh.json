@@ -1,0 +1,70 @@
+{
+  "model_name": "GreenMileRidgeSoH",
+  "version": "2.0",
+  "features": [
+    "voltage_mean_v",
+    "voltage_min_v",
+    "current_abs_mean_a",
+    "temperature_mean_c",
+    "temperature_max_c"
+  ],
+  "scaler_mean": [
+    3.504904930029572,
+    2.378337718798218,
+    1.849392455129862,
+    32.59366140054363,
+    39.94566029663832
+  ],
+  "scaler_scale": [
+    0.04990125796636187,
+    0.24514410385904684,
+    0.10049020895653209,
+    0.810458888251775,
+    1.2014073485137948
+  ],
+  "coef": [
+    0.07668697088956833,
+    -0.014916105195879936,
+    0.016491815447807312,
+    0.02391195297241211,
+    -0.03518594056367874
+  ],
+  "intercept": 0.8380558490753174,
+  "alpha": 1.0,
+  "cycles_required": 1,
+  "training_batteries": [
+    "B0005",
+    "B0006",
+    "B0007"
+  ],
+  "validation": "leave-one-battery-out on B0005/B0006/B0007 (5 seeds for neural models)",
+  "unseen_test_battery": "B0018",
+  "test_metrics": {
+    "RMSE": 0.014021121534656211,
+    "MAE": 0.011884937062859535,
+    "R2": 0.9643940329551697
+  },
+  "training_feature_range": {
+    "voltage_mean_v": [
+      3.403885091976961,
+      3.5735512387791406
+    ],
+    "voltage_min_v": [
+      1.7370300333706354,
+      2.69951692300468
+    ],
+    "current_abs_mean_a": [
+      1.6103994653878324,
+      1.9997552547832569
+    ],
+    "temperature_mean_c": [
+      30.761533072057244,
+      34.490493589415046
+    ],
+    "temperature_max_c": [
+      36.98024266357476,
+      42.33252236723314
+    ]
+  },
+  "caution": "Trained on NASA 18650 cells at 2 A constant-current discharge. Not validated for other cells or loads."
+}

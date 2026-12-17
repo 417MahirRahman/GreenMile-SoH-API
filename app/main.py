@@ -1,31 +1,20 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 
 from app.model import GreenMilePredictor
-from app.schemas import (
-    SoHPredictionRequest,
-    SoHPredictionResponse,
-)
+from app.schemas import SoHPredictionRequest, SoHPredictionResponse
 
+predictor = GreenMilePredictor()
 
 app = FastAPI(
     title="GreenMile SoH AI Service",
-    version="1.0.0",
-    description=(
-        "FastAPI inference service for the final GreenMile LSTM "
-        "State-of-Health model."
-    ),
+    version=predictor.config["version"],
+    description="FastAPI inference service for the GreenMile Ridge regression State-of-Health model.",
 )
-
-predictor = GreenMilePredictor()
 
 
 @app.get("/")
 def root():
-    return {
-        "service": "GreenMile SoH AI Service",
-        "status": "running",
-        "docs": "/docs",
-    }
+    return {"service": "GreenMile SoH AI Service", "status": "running", "docs": "/docs"}
 
 
 @app.get("/health")
@@ -33,61 +22,48 @@ def health():
     return {
         "status": "ok",
         "model": predictor.config["model_name"],
-        "sequenceLength": predictor.sequence_length,
+        "modelVersion": predictor.config["version"],
+        "cyclesRequired": predictor.cycles_required,
         "inputFeatures": predictor.feature_order,
     }
 
 
 @app.get("/model-info")
 def model_info():
+    c = predictor.config
     return {
-        "model": predictor.config["model_name"],
-        "inputSize": predictor.config["input_size"],
-        "hiddenSize": predictor.config["hidden_size"],
-        "numLayers": predictor.config["num_layers"],
-        "dropout": predictor.config["dropout"],
-        "sequenceLength": predictor.config["sequence_length"],
+        "model": c["model_name"],
+        "modelVersion": c["version"],
+        "algorithm": "Ridge regression",
+        "alpha": c["alpha"],
+        "cyclesRequired": predictor.cycles_required,
         "featureOrder": predictor.feature_order,
-        "trainingBatteries": predictor.config["training_batteries"],
-        "unseenTestBattery": predictor.config["unseen_test_battery"],
-        "testMetrics": predictor.config["test_metrics"],
+        "trainingBatteries": c["training_batteries"],
+        "validation": c["validation"],
+        "unseenTestBattery": c["unseen_test_battery"],
+        "testMetrics": c["test_metrics"],
+        "trainingFeatureRange": c["training_feature_range"],
+        "caution": c["caution"],
     }
 
 
-@app.post(
-    "/predict/soh",
-    response_model=SoHPredictionResponse,
-)
+@app.post("/predict/soh", response_model=SoHPredictionResponse)
 def predict_soh(request: SoHPredictionRequest):
-    try:
-        records = [
-            record.model_dump()
-            for record in request.records
-        ]
-
-        soh = predictor.predict(records)
-
-        return SoHPredictionResponse(
-            batteryId=request.batteryId,
-            predictedSoH=round(soh, 6),
-            predictedSoHPercent=round(soh * 100.0, 2),
-            sequenceLength=predictor.sequence_length,
-            model=predictor.config["model_name"],
-            note=(
-                "AI-estimated SoH. The NASA-trained model should "
-                "not be treated as ground-truth SoH for a different "
-                "real-world battery without validation."
-            ),
-        )
-
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail=str(exc),
-        ) from exc
-
-    except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"SoH prediction failed: {exc}",
-        ) from exc
+    result = predictor.predict(request.features.model_dump())
+    soh = result["soh"]
+    out = result["out_of_training_range"]
+    return SoHPredictionResponse(
+        batteryId=request.batteryId,
+        predictedSoH=round(soh, 6),
+        predictedSoHPercent=round(soh * 100.0, 2),
+        outOfTrainingRange=out,
+        valid=not out,
+        cyclesRequired=predictor.cycles_required,
+        model=predictor.config["model_name"],
+        modelVersion=predictor.config["version"],
+        note=(
+            "AI-estimated SoH from a Ridge model trained on NASA 18650 cells at 2 A discharge. "
+            + ("Some inputs are outside the training range, so this estimate should not be shown as a valid SoH." if out
+               else "Not ground truth for a different real-world battery without validation.")
+        ),
+    )

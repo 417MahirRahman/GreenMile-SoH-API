@@ -1,68 +1,81 @@
 # GreenMile SoH AI Service
 
-This folder contains the complete FastAPI inference service for the final
-GreenMile LSTM battery State-of-Health model.
+FastAPI inference service for the GreenMile **Ridge regression** battery
+State-of-Health model (report Sections 3.9 to 3.12). It replaces the earlier
+LSTM service (10 cycles, 7 features).
 
-## 1. Create a Python environment
+- **Input:** the five physical features of **one** completed discharge cycle
+  (the latest one). Cycle number and discharge duration are not used: the
+  leave-one-battery-out study showed they act as cell-specific timelines and
+  hurt accuracy on an unseen cell.
+- **Model:** standardise each feature with the training mean and standard
+  deviation (Eq. 3.6), weighted sum plus intercept, clip to [0, 1] (Eq. 3.8).
+  Trained on NASA B0005/B0006/B0007, tested once on unseen B0018:
+  RMSE 0.0140, MAE 0.0119, R² 0.964.
+- **Range check:** any feature outside the range seen in training is returned
+  in `outOfTrainingRange` and `valid` is `false`. The backend stores such
+  estimates with the flag and does not use them as a valid SoH.
 
-Windows PowerShell:
+The whole model is `model/greenmile_ridge_soh.json` (exported by
+`greenmile_export_ridge.py`). No PyTorch, NumPy or scikit-learn is needed at
+run time, so the service starts fast and fits a free Render instance.
+
+## Run locally
 
 ```powershell
-cd GreenMile-AI-Service
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-```
-
-## 2. Start FastAPI
-
-```powershell
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-Open:
+Open http://127.0.0.1:8000/docs, `/health` or `/model-info`.
 
-- http://127.0.0.1:8000/
-- http://127.0.0.1:8000/health
-- http://127.0.0.1:8000/model-info
-- http://127.0.0.1:8000/docs
+## Prediction endpoint
 
-## 3. Prediction endpoint
+`POST /predict/soh` (example body in `sample_request.json`):
 
-`POST /predict/soh`
+```json
+{
+  "batteryId": "battery-001",
+  "features": {
+    "voltage_mean_v": 3.5,
+    "voltage_min_v": 2.38,
+    "current_abs_mean_a": 1.85,
+    "temperature_mean_c": 32.5,
+    "temperature_max_c": 39.8
+  }
+}
+```
 
-The model requires **exactly 10 chronological cycle-level records**.
+Response:
 
-Each record must contain these 7 features in the training schema:
+```json
+{
+  "batteryId": "battery-001",
+  "predictedSoH": 0.832019,
+  "predictedSoHPercent": 83.2,
+  "outOfTrainingRange": [],
+  "valid": true,
+  "cyclesRequired": 1,
+  "model": "GreenMileRidgeSoH",
+  "modelVersion": "2.0",
+  "note": "..."
+}
+```
 
-1. `cycle_input_raw`
-2. `voltage_mean_v`
-3. `voltage_min_v`
-4. `current_abs_mean_a`
-5. `temperature_mean_c`
-6. `temperature_max_c`
-7. `discharge_duration_s`
+## Tests
 
-Example body is available in `sample_request.json`.
+```powershell
+pip install -r requirements-dev.txt
+pytest -q
+```
 
-## 4. Important integration note
+## Deploy (Render)
 
-The deployed NASA-trained model does not take a single instantaneous
-INA219/DS18B20 reading directly.
+Build command `pip install -r requirements.txt`, start command
+`uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check `/health`.
+Then set `AI_SERVICE_URL` on the Node backend to the Render URL.
 
-Your Node/Express/backend pipeline must first produce cycle-level summaries
-and retain the latest 10 chronological cycle records. Those 10 records are
-sent to FastAPI.
-
-For GreenMile's prototype battery, the model output should be shown as
-**AI Estimated SoH** until it is validated against measured usable capacity.
-
-## 5. Model package
-
-The `model/` folder contains:
-
-- `greenmile_lstm.pth`
-- `greenmile_scaler.pkl`
-- `greenmile_model_config.json`
-- `greenmile_feature_order.json`
-- `greenmile_training_summary.json`
+The NASA-trained estimate is not ground truth for a different real-world
+battery without validation; show it as "AI estimated SoH".

@@ -3,7 +3,7 @@
   "features": {
     "voltage_mean_v": 3.5,
     "voltage_min_v": 2.38,
-    "current_abs_mean_a": 1.85,
+    "current_abs_mean_a": 2.0,
     "temperature_mean_c": 32.5,
     "temperature_max_c": 39.8
   }

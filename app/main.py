@@ -43,6 +43,7 @@ def model_info():
         "unseenTestBattery": c["unseen_test_battery"],
         "testMetrics": c["test_metrics"],
         "trainingFeatureRange": c["training_feature_range"],
+        "inputCheckRange": c.get("input_check_range", {}),
         "caution": c["caution"],
     }
 

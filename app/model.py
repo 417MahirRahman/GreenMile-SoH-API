@@ -1,7 +1,7 @@
 """GreenMile Ridge SoH model (report Section 3.9, Eq. 3.6 and 3.8).
 
 The model is fully defined by model/greenmile_ridge_soh.json, exported by
-greenmile_export_ridge.py. Inference is five multiplications, so no
+greenmile_export_ridge.py. Inference is four multiplications, so no
 scikit-learn, NumPy or PyTorch is needed at run time. predict() matches the
 reference predict_soh() in the export script.
 """
@@ -40,5 +40,10 @@ class GreenMilePredictor:
         out_of_range = [
             name for name in self.feature_order
             if not (c["training_feature_range"][name][0] <= float(features[name]) <= c["training_feature_range"][name][1])
+        ]
+        # Checked but not used in the sum: the model is only valid near the 2 A training load.
+        out_of_range += [
+            name for name, (low, high) in c.get("input_check_range", {}).items()
+            if not low <= float(features[name]) <= high
         ]
         return {"soh": soh, "out_of_training_range": out_of_range}

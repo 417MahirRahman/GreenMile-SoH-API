@@ -4,15 +4,20 @@ FastAPI inference service for the GreenMile **Ridge regression** battery
 State-of-Health model (report Sections 3.9 to 3.12). It replaces the earlier
 LSTM service (10 cycles, 7 features).
 
-- **Input:** the five physical features of **one** completed discharge cycle
-  (the latest one). Cycle number and discharge duration are not used: the
-  leave-one-battery-out study showed they act as cell-specific timelines and
-  hurt accuracy on an unseen cell.
+- **Input:** five measurements of **one** completed discharge cycle (the latest
+  one), averaged over discharging samples only (current below -0.1 A), the same
+  rule the backend uses. Four are model features: mean and minimum voltage, mean
+  and maximum temperature. Mean current is only checked: it must be 1.9 to 2.1 A,
+  because the model was trained at a constant 2 A. Duration is not used, because
+  at a constant current it equals SoH by definition. Cycle number is not used,
+  because it is a timeline of one cell.
 - **Model:** standardise each feature with the training mean and standard
   deviation (Eq. 3.6), weighted sum plus intercept, clip to [0, 1] (Eq. 3.8).
   Trained on NASA B0005/B0006/B0007, tested once on unseen B0018:
-  RMSE 0.0140, MAE 0.0119, R² 0.964.
-- **Range check:** any feature outside the range seen in training is returned
+  RMSE 0.0296, MAE 0.0271, R² 0.843. Version 2.0 reported 0.0140, but its
+  features also averaged the rest period after each discharge.
+- **Range check:** any feature outside the range seen in training, or a current
+  outside 1.9 to 2.1 A, is returned
   in `outOfTrainingRange` and `valid` is `false`. The backend stores such
   estimates with the flag and does not use them as a valid SoH.
 
@@ -41,7 +46,7 @@ Open http://127.0.0.1:8000/docs, `/health` or `/model-info`.
   "features": {
     "voltage_mean_v": 3.5,
     "voltage_min_v": 2.38,
-    "current_abs_mean_a": 1.85,
+    "current_abs_mean_a": 2.0,
     "temperature_mean_c": 32.5,
     "temperature_max_c": 39.8
   }
@@ -53,13 +58,13 @@ Response:
 ```json
 {
   "batteryId": "battery-001",
-  "predictedSoH": 0.832019,
-  "predictedSoHPercent": 83.2,
+  "predictedSoH": 0.838629,
+  "predictedSoHPercent": 83.86,
   "outOfTrainingRange": [],
   "valid": true,
   "cyclesRequired": 1,
   "model": "GreenMileRidgeSoH",
-  "modelVersion": "2.0",
+  "modelVersion": "3.0",
   "note": "..."
 }
 ```

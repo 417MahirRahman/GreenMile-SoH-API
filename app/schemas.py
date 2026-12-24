@@ -4,7 +4,10 @@ from pydantic import BaseModel, Field, field_validator
 
 
 class CycleFeatures(BaseModel):
-    """Five physical features of ONE completed discharge cycle (report Table 3.2)."""
+    """Five measurements of ONE completed discharge cycle (report Table 3.2).
+
+    Four are model inputs. The mean current is only checked against the training load.
+    """
 
     voltage_mean_v: float = Field(..., description="Mean discharge-cycle voltage in volts.")
     voltage_min_v: float = Field(..., description="Minimum discharge-cycle voltage in volts.")

@@ -13,8 +13,9 @@ LSTM service (10 cycles, 7 features).
   because it is a timeline of one cell.
 - **Model:** standardise each feature with the training mean and standard
   deviation (Eq. 3.6), weighted sum plus intercept, clip to [0, 1] (Eq. 3.8).
-  Trained on NASA B0005/B0006/B0007, tested once on unseen B0018:
-  RMSE 0.0296, MAE 0.0271, R² 0.843. Version 2.0 reported 0.0140, but its
+  Trained on NASA B0005/B0006/B0007, tested on unseen B0018:
+  RMSE 0.0296, MAE 0.0271, R² 0.843. With each of the four cells held out in turn,
+  the mean RMSE is 0.045. Version 2.0 reported 0.0140, but its
   features also averaged the rest period after each discharge.
 - **Range check:** any feature outside the range seen in training, or a current
   outside 1.9 to 2.1 A, is returned
@@ -22,8 +23,14 @@ LSTM service (10 cycles, 7 features).
   estimates with the flag and does not use them as a valid SoH.
 
 The whole model is `model/greenmile_ridge_soh.json` (exported by
-`greenmile_export_ridge.py`). No PyTorch, NumPy or scikit-learn is needed at
+`evaluation/greenmile_evaluation.py export`). No PyTorch, NumPy or scikit-learn is needed at
 run time, so the service starts fast and fits a free Render instance.
+
+## How the model was chosen
+
+`evaluation/` holds the code, the notebook and the results of all 1,029 runs behind
+the model comparison in the report. Start with
+[`GreenMile_SoH_Evaluation.ipynb`](evaluation/GreenMile_SoH_Evaluation.ipynb).
 
 ## Run locally
 

@@ -2,11 +2,12 @@
 
 Five models x seven feature sets, each tested on a NASA cell that was not used for training:
   dev       leave-one-battery-out on B0005, B0006, B0007 (used to choose the model)
-  rotation  each of the four cells held out in turn (the B0018 row is the unseen-cell test)
+  rotation  each of the four cells held out in turn (the main result, Table 5.4)
 Neural models run with five seeds, Ridge once. That is 1,029 runs; results/runs.csv holds them all.
 
   python greenmile_evaluation.py tables                     print the report tables from results/runs.csv
   python greenmile_evaluation.py check  --data DIR          re-run every Ridge row and compare it with runs.csv
+  python greenmile_evaluation.py wear   --data DIR          Ridge error inside and below the trained SoH range
   python greenmile_evaluation.py run    --data DIR --out F  re-run everything (CPU, slow)
   python greenmile_evaluation.py export --data DIR --out F  fit the deployed Ridge model and write its JSON file
 
@@ -205,21 +206,35 @@ def table_5_3(runs):
     return runs[runs.scheme == "dev"].pivot_table(index="model", columns="features", values="RMSE").loc[MODELS, list(FEATURE_SETS)]
 
 
-def table_5_4(runs):
+def table_e_2(runs):
+    """Detailed results on B0018, one round of the rotation."""
     d = runs[(runs.scheme == "rotation") & (runs.test == UNSEEN) & (runs.features == SELECTED)]
     return d.groupby("model").agg(RMSE=("RMSE", "mean"), RMSE_sd=("RMSE", "std"), MAE=("MAE", "mean"), R2=("R2", "mean")).loc[MODELS]
 
 
-def by_cell(runs, scheme):
-    """Table E.1 (scheme "dev") and Table E.2 (scheme "rotation"): RMSE for each held-out cell, four features."""
-    d = runs[(runs.scheme == scheme) & (runs.features == SELECTED)].pivot_table(index="model", columns="test", values="RMSE").loc[MODELS]
+def by_cell(runs, scheme, metric="RMSE"):
+    """Table 5.4 (scheme "rotation") and Table E.1 (scheme "dev"): error on each held-out cell, four features."""
+    d = runs[(runs.scheme == scheme) & (runs.features == SELECTED)].pivot_table(index="model", columns="test", values=metric).loc[MODELS]
     mean, sd = d.mean(axis=1), d.std(axis=1)
     return d.assign(mean=mean, sd=sd)
 
 
+def by_wear(cells):
+    """Rotation, Ridge with four features: error on cycles inside and below the SoH range of the training cycles."""
+    rows = {}
+    for test in CELLS:
+        Xtr, ytr, _, _, Xt, yt = make_fold(cells, [c for c in CELLS if c != test], test, FEATURE_SETS[SELECTED])
+        error = Ridge(alpha=1.0).fit(Xtr[:, -1, :], ytr).predict(Xt[:, -1, :]) - yt
+        for part, m in (("inside", yt >= ytr.min()), ("below", yt < ytr.min())):
+            if m.any():
+                rows[test, part] = {"lowest trained SoH": ytr.min(), "lowest test SoH": yt.min(), "cycles": int(m.sum()),
+                                    "RMSE": np.sqrt(np.mean(error[m] ** 2)), "mean error": error[m].mean()}
+    return pd.DataFrame(rows).T
+
+
 # ---------------------------------------------------------------- deployed model
 def export_model(cells):
-    """The Ridge model behind the B0018 row of Table 5.4, as the plain JSON file the service loads."""
+    """The Ridge model behind the Ridge rows of Table E.2, as the plain JSON file the service loads."""
     feats = FEATURE_SETS[SELECTED]
     cut = {b: int(len(cells[b]) * (1 - VAL_FRACTION)) for b in DEV}
     seen = pd.concat([cells[b].iloc[:cut[b]] for b in DEV])
@@ -240,7 +255,7 @@ def export_model(cells):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("task", choices=["tables", "check", "run", "export"])
+    ap.add_argument("task", choices=["tables", "check", "wear", "run", "export"])
     ap.add_argument("--data"), ap.add_argument("--out"), ap.add_argument("--workers", type=int, default=os.cpu_count())
     a = ap.parse_args()
     if a.task != "tables" and not a.data:
@@ -249,11 +264,14 @@ if __name__ == "__main__":
         ap.error(f"{a.task} needs --out")
     if a.task == "tables":
         runs = pd.read_csv(RUNS)
-        for title, table in (("Table 5.3 (development RMSE)", table_5_3(runs)), ("Table 5.4 (unseen B0018, four features)", table_5_4(runs)),
-                             ("Table E.1 (development RMSE by cell)", by_cell(runs, "dev")), ("Table E.2 (four-battery rotation)", by_cell(runs, "rotation"))):
+        for title, table in (("Table 5.3 (development RMSE)", table_5_3(runs)), ("Table 5.4 (four-battery rotation, RMSE)", by_cell(runs, "rotation")),
+                             ("Table 5.4 (four-battery rotation, MAE)", by_cell(runs, "rotation", "MAE")),
+                             ("Table E.1 (development RMSE by cell)", by_cell(runs, "dev")), ("Table E.2 (B0018 in detail)", table_e_2(runs))):
             print(f"\n{title}\n{table.round(4).to_string()}")
     elif a.task == "check":
         print("Largest difference from results/runs.csv over 49 Ridge runs:", check_ridge(load_cells(a.data), pd.read_csv(RUNS)))
+    elif a.task == "wear":
+        print(by_wear(load_cells(a.data)).round(4).to_string())
     elif a.task == "run":
         run_all(a.data, a.workers).to_csv(a.out, index=False)
     else:
